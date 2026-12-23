@@ -63,7 +63,7 @@ export const DEFAULT_CODEX_OPEN_URL = "codex://threads/new";
 export const DEFAULT_CODEX_WEB_URL = "https://chatgpt.com/codex";
 export const DEFAULT_ADSB_API_URL = "https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/{radius}";
 export const APP_SCALES: AppScale[] = [75, 100, 125, 150, 175, 200];
-export const APP_VERSION = "V0.5.14";
+export const APP_VERSION = "V0.5.15";
 
 export const CODEX_APPROVAL_LABELS: Record<CodexApprovalMode, string> = {
   "on-request": "Ask first",
