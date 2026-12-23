@@ -19,8 +19,13 @@ export type PositionedMeeting<T extends CalendarEntry> = {
   endMinute: number;
 };
 
+/** Working hours, in minutes after midnight. */
+export const WORK_START = 9 * 60;
+export const WORK_END = 18 * 60;
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
-function localParts(value: string, timeZone: string) {
+/** The local day (YYYY-MM-DD) and minutes after midnight of an instant. */
+export function localParts(value: string | Date, timeZone: string) {
   let formatter = formatters.get(timeZone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -40,7 +45,7 @@ export function meetingMinutes(event: CalendarEntry, dayKey: string, timeZone: s
 }
 
 /** Lay out actual displayed rectangles, not just their uncompressed time intervals. */
-export function positionMeetings<T extends CalendarEntry>(events: T[], dayKey: string, timeZone: string, height: number, startMinute = 540, endMinute = 1080, includeEndBoundary = true): PositionedMeeting<T>[] {
+export function positionMeetings<T extends CalendarEntry>(events: T[], dayKey: string, timeZone: string, height: number, startMinute = WORK_START, endMinute = WORK_END, includeEndBoundary = true): PositionedMeeting<T>[] {
   const available = Math.max(1, height);
   const minimum = Math.min(18, Math.max(10, available / 12), available);
   const pixelsPerMinute = available / (endMinute - startMinute);
