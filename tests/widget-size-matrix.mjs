@@ -65,10 +65,10 @@ try {
       })()`);
       if (!result?.pass) { await screenshot(label+'-failure'); throw new Error(label+' '+JSON.stringify(result)); }
       if (widget==='calendar') {
-        await click('.calendar-workday-footer button');
+        await click('.hours-toggle');
         if(!await evaluate(`document.querySelector('.calendar-timeline').dataset.endHour==='24'&&Boolean(document.querySelector('[data-event-id="mock:stress-outside"]'))`)) throw new Error(label+' full-day access failed');
         await setCalendarView('work');
-        const work=await evaluate(`(() => {const calendar=document.querySelector('[data-widget=calendar]'),timeline=calendar.querySelector('.calendar-timeline'),headers=[...calendar.querySelectorAll('.day-heading')],grid=calendar.querySelector('.time-grid').getBoundingClientRect();return {pass:headers.map(node=>node.dataset.weekday).join(',')==='1,2,3,4,5'&&timeline.dataset.startHour==='9'&&timeline.dataset.endHour==='18'&&!calendar.querySelector('.calendar-workday-footer button')&&!calendar.querySelector('[data-event-id="mock:stress-six-pm"]')&&!calendar.querySelector('[data-event-id="mock:stress-outside"]')&&[...calendar.querySelectorAll('.timed-event')].every(node=>{const r=node.getBoundingClientRect();return r.top>=grid.top-.5&&r.bottom<=grid.bottom+.5;}),days:headers.map(node=>node.dataset.date)};})()`);
+        const work=await evaluate(`(() => {const calendar=document.querySelector('[data-widget=calendar]'),timeline=calendar.querySelector('.calendar-timeline'),headers=[...calendar.querySelectorAll('.day-heading')],grid=calendar.querySelector('.time-grid').getBoundingClientRect();return {pass:headers.map(node=>node.dataset.weekday).join(',')==='1,2,3,4,5'&&timeline.dataset.startHour==='9'&&timeline.dataset.endHour==='18'&&!calendar.querySelector('.hours-toggle')&&!calendar.querySelector('[data-event-id="mock:stress-six-pm"]')&&!calendar.querySelector('[data-event-id="mock:stress-outside"]')&&[...calendar.querySelectorAll('.timed-event')].every(node=>{const r=node.getBoundingClientRect();return r.top>=grid.top-.5&&r.bottom<=grid.bottom+.5;}),days:headers.map(node=>node.dataset.date)};})()`);
         if(!work.pass){await screenshot(label+'-work-failure');throw new Error(label+' Work mode '+JSON.stringify(work));}
         await screenshot(label+'-work');
         if(width===1280&&height===480&&scale===100&&size==='full'){
@@ -82,7 +82,7 @@ try {
         if((Date.parse(nextDate)-Date.parse(firstDate))/86400000!==7)throw new Error(label+' Work navigation must advance one week');
         await click('.topbar button[title="Previous"]');
         await setCalendarView('week');
-        if(await evaluate(`document.querySelector('.calendar-timeline').dataset.endHour==='24'`))await click('.calendar-workday-footer button');
+        if(await evaluate(`document.querySelector('.calendar-timeline').dataset.endHour==='24'`))await click('.hours-toggle');
       }
       if (widget==='spotify') {
         const controlsFit=await evaluate(`(() => {const panel=document.querySelector('.spotify-panel'),p=panel.getBoundingClientRect(),buttons=[...panel.querySelectorAll('.player-controls button')].map(n=>n.getBoundingClientRect());return buttons.length===7&&buttons.every((r,i)=>r.width>0&&r.left>=p.left-.5&&r.right<=p.right+.5&&r.top>=p.top-.5&&r.bottom<=p.bottom+.5&&buttons.slice(i+1).every(o=>r.right<=o.left+.5||o.right<=r.left+.5));})()`);

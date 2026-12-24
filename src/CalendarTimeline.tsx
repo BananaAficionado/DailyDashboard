@@ -1,79 +1,201 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import { CalendarHoverPreview } from './CalendarHoverPreview';
-import { ChevronDown } from 'lucide-react';
-import { meetingMinutes, positionMeetings, type CalendarEntry } from './calendarLayout';
+import { type CSSProperties, type FocusEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CalendarEvent, eventOnDay, formatEventTime, formatEventWhen } from "./calendarEvents";
+import { CalendarHoverPreview } from "./CalendarHoverPreview";
+import { localParts, meetingMinutes, positionMeetings, WORK_END, WORK_START } from "./calendarLayout";
+import { dateKey } from "./dates";
 
-const dayKey = (day: Date) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
-const formatTime = (value: string | undefined, timeZone: string) => value ? new Date(value).toLocaleTimeString([], { timeZone, hour: 'numeric', minute: '2-digit' }) : 'All day';
+const PREVIEW_OPEN_MS = 220;
+const PREVIEW_CLOSE_MS = 180;
 
-export function CalendarTimeline<T extends CalendarEntry>({ days, events, timeZone, now, selectedId, onSelect, workMode = false }: {
-  days: Date[]; events: T[]; timeZone: string; now: Date; selectedId: string | null; workMode?: boolean; onSelect: (id: string) => void;
+type Preview = { id: string; anchor: HTMLElement };
+
+/** Hover or focus previews, delayed so that crossing the grid does not flash them. */
+function useEventPreview(enabled: boolean, resetKey: unknown) {
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const timer = useRef<number>();
+  const keep = () => window.clearTimeout(timer.current);
+  const schedule = (next: Preview | null, delay: number) => {
+    keep();
+    timer.current = window.setTimeout(() => setPreview(next), delay);
+  };
+  const hide = () => { keep(); setPreview(null); };
+  useEffect(() => { hide(); return keep; }, [enabled, resetKey]);
+
+  return {
+    preview: enabled ? preview : null,
+    keep,
+    hide,
+    leave: () => schedule(null, PREVIEW_CLOSE_MS),
+    show: (id: string, anchor: HTMLElement) => { if (enabled) schedule({ id, anchor }, PREVIEW_OPEN_MS); },
+  };
+}
+
+function formatHour(hour: number) {
+  return `${hour % 12 || 12} ${hour % 24 < 12 ? "AM" : "PM"}`;
+}
+
+export function CalendarTimeline({ days, events, timeZone, now, selectedId, workMode, onSelect }: {
+  days: Date[];
+  events: CalendarEvent[];
+  timeZone: string;
+  now: Date;
+  selectedId: string | null;
+  workMode: boolean;
+  onSelect: (id: string) => void;
 }) {
-  const bodyRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(240);
   const [fullDay, setFullDay] = useState(false);
-  const [hover, setHover] = useState<{id: string; anchor: HTMLElement} | null>(null);
-  const showTimer = useRef<ReturnType<typeof setTimeout>>();
-  const closeTimer = useRef<ReturnType<typeof setTimeout>>();
-  const cancelTimers = () => { clearTimeout(showTimer.current); clearTimeout(closeTimer.current); };
-  const hidePreview = () => { cancelTimers(); setHover(null); };
-  const showPreview = (id: string, anchor: HTMLElement) => { cancelTimers(); if (!selectedId) showTimer.current = setTimeout(() => setHover({id, anchor}), 220); };
-  const leavePreview = () => { clearTimeout(showTimer.current); clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => setHover(null), 180); };
-  const selectEvent = (id: string) => { hidePreview(); onSelect(id); };
-  useEffect(() => { hidePreview(); return cancelTimers; }, [days, selectedId]);
-  const previewEvent = !selectedId && hover ? events.find(event => event.id === hover.id) : undefined;
-  const showFullDay = fullDay && !workMode;
-  const startHour = showFullDay ? 0 : 9;
-  const endHour = showFullDay ? 24 : 18;
+  const { preview, show, leave, keep, hide } = useEventPreview(!selectedId, days);
+  const previewEvent = preview && events.find((event) => event.id === preview.id);
+
   useEffect(() => {
-    const body = bodyRef.current;
-    if (!body) return;
-    const resize = (entries: ResizeObserverEntry[]) => setHeight(Math.max(1, (entries[0]?.contentRect.height ?? body.clientHeight) - .5));
-    resize([]);
-    const observer = new ResizeObserver(resize);
-    observer.observe(body);
+    const grid = gridRef.current!;
+    const measure = () => setHeight(Math.max(1, grid.clientHeight - 0.5));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
     return () => observer.disconnect();
   }, []);
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-  const nowParts = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(now).split(':').map(Number);
-  const currentMinute = nowParts[0] * 60 + nowParts[1];
-  const allDayByDay = days.map(day => events.filter(event => event.start.date && dayKey(day) >= event.start.date && (event.end.date ? dayKey(day) < event.end.date : dayKey(day) === event.start.date)));
-  const hasAllDay = allDayByDay.some(entries => entries.length);
-  const positioned = useMemo(() => days.map(day => positionMeetings(events, dayKey(day), timeZone, height, startHour * 60, endHour * 60, !workMode)), [days, events, timeZone, height, startHour, endHour, workMode]);
-  const outside = new Set(days.flatMap(day => events.filter(event => {
-    const minutes = meetingMinutes(event, dayKey(day), timeZone);
-    return minutes && (minutes.start < 540 || minutes.end > 1080);
-  }).map(event => event.id))).size;
-  const columns = `var(--calendar-gutter) repeat(${days.length}, minmax(0, 1fr))`;
-  const hours = Array.from({ length: endHour - startHour + 1 }, (_, index) => index + startHour);
+
+  const showFullDay = fullDay && !workMode;
+  const start = showFullDay ? 0 : WORK_START;
+  const end = showFullDay ? 1440 : WORK_END;
+  const hourHeight = height / ((end - start) / 60);
+  const percent = (minute: number) => `${(minute - start) / (end - start) * 100}%`;
+
+  const { key: today, minute: currentMinute } = localParts(now, timeZone);
+
+  const columns = useMemo(() => days.map((day) => {
+    const key = dateKey(day);
+    return {
+      day,
+      key,
+      dayClass: `${key === today ? "is-today" : ""} ${day.getDay() % 6 ? "" : "is-weekend"}`,
+      allDay: events.filter((event) => event.start.date && eventOnDay(event, key, timeZone)),
+      meetings: positionMeetings(events, key, timeZone, height, start, end, !workMode),
+    };
+  }), [days, events, timeZone, height, start, end, workMode, today]);
+  const hasAllDay = columns.some(({ allDay }) => allDay.length);
+  const outsideCount = useMemo(() => events.filter((event) => days.some((day) => {
+    const minutes = meetingMinutes(event, dateKey(day), timeZone);
+    return minutes && (minutes.start < WORK_START || minutes.end > WORK_END);
+  })).length, [days, events, timeZone]);
+
+  const hours = Array.from({ length: (end - start) / 60 + 1 }, (_, index) => start / 60 + index);
+
+  const eventProps = (event: CalendarEvent) => {
+    const { date, time } = formatEventWhen(event, timeZone);
+    const finished = event.end.dateTime ? new Date(event.end.dateTime) <= now : Boolean(event.start.date && event.start.date < today) && !eventOnDay(event, today, timeZone);
+    return {
+      "data-event-id": event.id,
+      "data-past": finished || undefined,
+      "aria-label": [event.summary || "Untitled event", time || date].join(", "),
+      "aria-describedby": preview?.id === event.id ? "calendar-hover-preview" : undefined,
+      onPointerEnter: (pointer: PointerEvent<HTMLElement>) => { if (pointer.pointerType !== "touch") show(event.id, pointer.currentTarget); },
+      onPointerLeave: leave,
+      onFocus: (focus: FocusEvent<HTMLElement>) => show(event.id, focus.currentTarget),
+      onBlur: leave,
+      onClick: () => { hide(); onSelect(event.id); },
+    };
+  };
+  const eventColor = (event: CalendarEvent) => ({ "--event-color": event.calendarColor || "var(--blue)" });
+
+  const toggleTitle = showFullDay
+    ? "Show working hours only"
+    : `Show all 24 hours${outsideCount ? ` (${outsideCount} outside 9 AM–6 PM)` : ""}`;
+
   return (
-    <div className={`calendar-scroll calendar-timeline ${hasAllDay ? 'has-all-day' : ''} ${height < 100 ? 'condensed-hours' : ''} ${height < 45 ? 'minimal-hours' : ''}`} onKeyDown={key => { if (key.key === 'Escape' && hover) { key.stopPropagation(); hidePreview(); } }} onPointerLeave={leavePreview} data-day-count={days.length} data-work-mode={workMode} data-start-hour={startHour} data-end-hour={endHour}>
-      <div className="day-header" style={{ gridTemplateColumns: columns }}>
-        <div className="timezone" title={timeZone} aria-label={timeZone} />
-        {days.map(day => <div data-date={dayKey(day)} data-weekday={day.getDay()} className={`day-heading ${dayKey(day) === today ? 'is-today' : ''}`} key={dayKey(day)}><span>{day.toLocaleDateString([], { weekday: 'short' })}</span><strong>{day.getDate()}</strong></div>)}
+    <div
+      className={`calendar-timeline ${hourHeight < 16 ? "condensed-hours" : ""} ${hourHeight < 6 ? "minimal-hours" : ""}`}
+      style={{ "--day-count": days.length }}
+      data-day-count={days.length}
+      data-work-mode={workMode}
+      data-start-hour={start / 60}
+      data-end-hour={end / 60}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !preview) return;
+        event.stopPropagation();
+        hide();
+      }}
+      onPointerLeave={leave}
+    >
+      <div className="day-header">
+        <div className="gutter-corner">
+          {workMode ? null : (
+            <button className="hours-toggle" title={toggleTitle} aria-pressed={showFullDay} onClick={() => setFullDay((value) => !value)}>
+              24h{!showFullDay && outsideCount ? <sup>{outsideCount}</sup> : null}
+            </button>
+          )}
+        </div>
+        {columns.map(({ day, key, dayClass }) => (
+          <div key={key} data-date={key} data-weekday={day.getDay()} className={`day-heading ${dayClass}`}>
+            <span>{day.toLocaleDateString([], { weekday: "short" })}</span>
+            <strong>{day.getDate()}</strong>
+          </div>
+        ))}
       </div>
-      {hasAllDay ? <div className="all-day-row" style={{ gridTemplateColumns: columns }}>
-        <span className="all-day-label">All day</span>
-        {allDayByDay.map((entries, index) => <div className="all-day-cell" style={{ "--all-day-count": entries.length || 1, gridTemplateColumns: `repeat(${entries.length <= 2 ? Math.max(1, entries.length) : Math.ceil(entries.length / 2)}, minmax(0, 1fr))` } as CSSProperties} key={dayKey(days[index])}>{entries.map(event => <button key={event.id} data-event-id={event.id} className="event-pill" style={{ '--event-color': event.calendarColor || 'var(--blue)' } as CSSProperties} aria-label={event.summary || 'Untitled event'} aria-describedby={hover?.id === event.id ? 'calendar-hover-preview' : undefined} onPointerEnter={e => { if (e.pointerType !== 'touch') showPreview(event.id, e.currentTarget); }} onPointerLeave={leavePreview} onFocus={e => showPreview(event.id, e.currentTarget)} onBlur={leavePreview} onClick={() => selectEvent(event.id)}>{event.summary || 'Untitled'}</button>)}</div>)}
-      </div> : null}
-      <div ref={bodyRef} className="time-grid" style={{ gridTemplateColumns: columns, '--calendar-hour-height': `${height / (endHour - startHour)}px` } as CSSProperties}>
-        <div className="time-gutter">{hours.map(hour => <span key={hour} data-major={hour % 3 === 0 ? "true" : undefined} className={`time-label ${hour === startHour ? 'first' : ''} ${hour === endHour ? 'last' : ''}`} style={{ top: `${(hour - startHour) / (endHour - startHour) * 100}%` }}>{hour === 24 || hour === 0 ? '12 AM' : hour === 12 ? '12 PM' : `${hour % 12} ${hour < 12 ? 'AM' : 'PM'}`}</span>)}</div>
-        {days.map((day, index) => <div className={`day-column ${dayKey(day) === today ? 'is-today' : ''}`} style={{ gridColumn: index + 2 }} key={dayKey(day)}>
-          {dayKey(day) === today && currentMinute >= startHour * 60 && currentMinute <= endHour * 60 ? <div className="current-time-marker" aria-label="Current time" style={{ top: `${(currentMinute / 60 - startHour) / (endHour - startHour) * 100}%` }}><span /></div> : null}
-          {positioned[index].map(({ event, top, height: cardHeight, lane, laneCount, laneSpan, startMinute, endMinute }) => <button key={event.id}
-            className={`timed-event ${cardHeight >= 32 ? 'long' : 'short'} ${event.id === selectedId ? 'expanded' : ''}`}
-            data-event-id={event.id} data-start-minute={startMinute} data-end-minute={endMinute}
-            style={{ top, height: cardHeight, left: `calc(${lane / laneCount * 100}% + min(1px, ${5 / laneCount}%))`, width: `calc(${laneSpan / laneCount * 100}% - min(2px, ${10 / laneCount}%))`, '--event-color': event.calendarColor || 'var(--blue)' } as CSSProperties}
-            aria-label={`${event.summary || 'Untitled event'}, ${formatTime(event.start.dateTime, timeZone)} to ${formatTime(event.end.dateTime, timeZone)}`} aria-expanded={event.id === selectedId} aria-describedby={hover?.id === event.id ? 'calendar-hover-preview' : undefined} onPointerEnter={e => { if (e.pointerType !== 'touch') showPreview(event.id, e.currentTarget); }} onPointerLeave={leavePreview} onFocus={e => showPreview(event.id, e.currentTarget)} onBlur={leavePreview} onClick={() => selectEvent(event.id)}>
-            <strong>{event.summary || 'Untitled'}</strong><span>{formatTime(event.start.dateTime, timeZone)}{event.location ? ` · ${event.location}` : ''}</span>
-          </button>)}
-        </div>)}
+
+      {hasAllDay ? (
+        <div className="all-day-row">
+          <span className="all-day-label">All day</span>
+          {columns.map(({ key, dayClass, allDay }) => (
+            <div key={key} className={`all-day-cell ${dayClass}`} style={{ "--rows": Math.min(2, allDay.length), "--count": allDay.length || 1 }}>
+              {allDay.map((event) => (
+                <button key={event.id} className="event-pill" style={eventColor(event)} {...eventProps(event)}>{event.summary || "Untitled"}</button>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div ref={gridRef} className="time-grid" style={{ "--hour-height": `${hourHeight}px` }}>
+        <div className="time-gutter">
+          {hours.map((hour, index) => (
+            <span
+              key={hour}
+              data-major={hour % 3 === 0 || undefined}
+              className={`time-label ${index === 0 ? "first" : ""} ${index === hours.length - 1 ? "last" : ""}`}
+              style={{ top: percent(hour * 60) }}
+            >
+              {formatHour(hour)}
+            </span>
+          ))}
+        </div>
+        {columns.map(({ key, dayClass, meetings }) => (
+          <div key={key} className={`day-column ${dayClass}`}>
+            {key === today && currentMinute >= start && currentMinute <= end
+              ? <div className="current-time-marker" aria-label="Current time" style={{ top: percent(currentMinute) }} />
+              : null}
+            {meetings.map(({ event, top, height: cardHeight, lane, laneCount, laneSpan, startMinute, endMinute }) => (
+              <button
+                key={event.id}
+                className={`timed-event ${cardHeight >= 32 ? "long" : "short"} ${event.id === selectedId ? "expanded" : ""}`}
+                data-start-minute={startMinute}
+                data-end-minute={endMinute}
+                aria-expanded={event.id === selectedId}
+                style={{ ...eventColor(event), ...laneStyle(lane, laneSpan, laneCount), top, height: cardHeight }}
+                {...eventProps(event)}
+              >
+                <strong>{event.summary || "Untitled"}</strong>
+                <span>{[formatEventTime(event, timeZone), event.location].filter(Boolean).join(" · ")}</span>
+              </button>
+            ))}
+          </div>
+        ))}
       </div>
-      {!workMode ? <div className="calendar-workday-footer"><button title={showFullDay ? 'Fit working hours' : `${outside} events outside working hours. Show all 24 hours`} aria-pressed={showFullDay} onClick={() => setFullDay(value => !value)}>{showFullDay ? 'Working hours' : outside ? `${outside} outside` : 'Full day'}<ChevronDown size={12} /></button></div> : null}
-      {/* Keep the backdrop mounted so dismissal can finish its fade. */}
-      <div className="calendar-hover-backdrop" data-visible={Boolean(previewEvent && hover)} aria-hidden="true" />
-      {previewEvent && hover ? <CalendarHoverPreview event={previewEvent} anchor={hover.anchor} timeZone={timeZone} onKeep={cancelTimers} onLeave={leavePreview} /> : null}
+
+      {/* Stays mounted so that dismissing a preview can fade out. */}
+      <div className="calendar-hover-backdrop" data-visible={Boolean(previewEvent)} aria-hidden="true" />
+      {preview && previewEvent ? <CalendarHoverPreview event={previewEvent} anchor={preview.anchor} timeZone={timeZone} onKeep={keep} onLeave={leave} /> : null}
     </div>
   );
+}
+
+/** Splits the column into lanes, with a gap that shrinks when many meetings overlap. */
+function laneStyle(lane: number, span: number, count: number): CSSProperties {
+  return {
+    left: `calc(${lane / count * 100}% + min(1px, ${5 / count}%))`,
+    width: `calc(${span / count * 100}% - min(2px, ${10 / count}%))`,
+  };
 }

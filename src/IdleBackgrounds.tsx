@@ -28,12 +28,35 @@ const FISH = [
   { species: "Sea perch", path: "path-b", top: 36, delay: 25, duration: 44, scale: .68 },
 ] as const;
 
+const CONTENT_IDLE_MS = 15_000;
+
+/** True until the pointer and keyboard have been still for `idleMs`. */
+function useRecentActivity(idleMs: number) {
+  const [active, setActive] = useState(true);
+  useEffect(() => {
+    let timer: number;
+    const wake = () => {
+      setActive(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setActive(false), idleMs);
+    };
+    wake();
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("keydown", wake);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("keydown", wake);
+    };
+  }, [idleMs]);
+  return active;
+}
+
 export function IdleDashboard({
   kind,
   location,
   slideshowFolder,
   slideshowFit = "crop",
-  contentVisible,
   onKindChange,
   onShowWidgets,
 }: {
@@ -41,11 +64,11 @@ export function IdleDashboard({
   location?: IdleLocation;
   slideshowFolder?: string;
   slideshowFit?: SlideshowFit;
-  contentVisible: boolean;
   onKindChange: (kind: IdleBackgroundKind) => void;
   onShowWidgets: () => void;
 }) {
-  const showContent = contentVisible && !(kind === "slideshow" && !slideshowFolder);
+  const active = useRecentActivity(CONTENT_IDLE_MS);
+  const showContent = active && !(kind === "slideshow" && !slideshowFolder);
   const [pickerVisible, setPickerVisible] = useState(true);
   const pickerTimer = useRef<number | null>(null);
   const keepPickerVisible = () => {

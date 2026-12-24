@@ -22,7 +22,6 @@ export type WeatherData = {
   hourlyPrecip: { time: string; value: number }[];
   rainHistory: { time: string; value: number }[];
   days: WeatherDay[];
-  alert: string;
 };
 
 export function weatherProbability(value: unknown): number | null {
